@@ -66,6 +66,10 @@ services:
       N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PORT: 5678
+      # Base path the editor is published under (leading+trailing slash, e.g. /n8n/).
+      # Only affects frontend URL prefixes; the server keeps serving at root and the
+      # LIMA Caddy strips the prefix. Keep "/" for a root-mounted install.
+      N8N_PATH: ${N8N_PATH:-/}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
       WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:${N8N_PORT:-5678}/}
       GENERIC_TIMEZONE: ${TIMEZONE:-America/Mexico_City}
@@ -81,7 +85,6 @@ services:
       N8N_RESTRICT_FILE_ACCESS_TO: /data
       N8N_DEFAULT_BINARY_DATA_MODE: filesystem
       # Features
-      N8N_RUNNERS_ENABLED: "true"
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
       # Long-running workflow support
@@ -113,6 +116,8 @@ services:
       - n8n
     ports:
       - "${BIND_HOST:-127.0.0.1}:${CADDY_PORT:-8888}:8888"
+    environment:
+      N8N_PATH: ${N8N_PATH:-/}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./static:/lima:ro

@@ -19,8 +19,8 @@ services:
   n8n-mcp:
     # Pin to a release whose bundled n8n node DB matches the instance version —
     # n8n-mcp does NOT introspect the live instance for node schemas.
-    # v2.62.0 is built against n8n 2.27.4 (instance: 2.29.3).
-    image: ghcr.io/czlonkowski/n8n-mcp:2.62.0
+    # v2.101.0 pairs with the n8n 2.46.x instance (bumped 2026-11-04).
+    image: ghcr.io/czlonkowski/n8n-mcp:2.101.0
     container_name: lima-n8n-mcp
     restart: unless-stopped
     depends_on:

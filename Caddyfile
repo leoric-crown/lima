@@ -1,6 +1,12 @@
 # LIMA Caddy Configuration
 # Reverse proxy to n8n with static HTML serving for voice recorder
 # Access at: http://localhost:8888/lima/recorder/
+#
+# N8N_PATH (default "/") is the base path n8n is published under. n8n itself keeps
+# serving everything at its root; N8N_PATH only makes the editor prefix its own
+# asset/REST URLs. So Caddy strips the prefix on the way in (handle_path) and the
+# frontend puts it back on the way out. Webhooks are reachable both at
+# /webhook/* (recorder, root) and under the prefix (what the Webhook node shows).
 
 {
 	auto_https off
@@ -12,7 +18,17 @@
 		file_server
 	}
 
-	handle {
+	handle /webhook/* {
 		reverse_proxy n8n:5678
+	}
+
+	handle_path {$N8N_PATH:/}* {
+		reverse_proxy n8n:5678
+	}
+
+	# Only reached when N8N_PATH is not "/": bare root and "/n8n" (no slash) go to
+	# the editor at its base path. The recorder stays at /lima/recorder/.
+	handle {
+		redir * {$N8N_PATH:/}
 	}
 }

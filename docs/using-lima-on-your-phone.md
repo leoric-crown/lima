@@ -91,8 +91,8 @@ Once configured, access these URLs from any device on your tailnet:
 | Service | URL |
 |---------|-----|
 | Voice Recorder | `https://<hostname>.ts.net/lima/recorder/` |
-| n8n UI | `https://<hostname>.ts.net/` |
-| Webhook | `https://<hostname>.ts.net/webhook/memo` |
+| n8n UI | `https://<hostname>.ts.net/` (or `/n8n/` if `N8N_PATH=/n8n/`) |
+| Webhook | `https://<hostname>.ts.net/webhook/memo` (also under `N8N_PATH`) |
 
 All traffic flows through: `HTTPS (Tailscale TLS) → Caddy (HTTP:8888) → n8n`
 

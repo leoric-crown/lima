@@ -2,35 +2,35 @@
 
 This file documents the Docker image versions that have been tested and confirmed working with LIMA.
 
-**Last updated:** July 2, 2026
+**Last updated:** November 4, 2026
 
 ## Production Stack
 
 | Service | Image | Tested Version | Notes |
 |---------|-------|----------------|-------|
-| PostgreSQL | `pgvector/pgvector:pg17` | 17.7 | Pinned to pg17 |
-| n8n | `docker.n8n.io/n8nio/n8n:2.29.3` | 2.29.3 | Pinned; migrated from 1.123.x July 2026 |
-| ffmpeg | `mwader/static-ffmpeg:8.1.2` | 8.1.2 | Static binaries copied into n8n image (base is a Docker Hardened Image — no package manager) |
-| Caddy | `caddy:2-alpine` | 2.10.2 | Pinned to major version 2 |
+| PostgreSQL | `pgvector/pgvector:pg17` | 17.11 | Pinned to pg17 (pg18 exists; major bump needs dump/restore) |
+| n8n | `docker.n8n.io/n8nio/n8n:2.46.6` | 2.46.6 | Pinned; 2.29.3 → 2.46.6 Nov 2026 (116 migrations, no breaking changes listed) |
+| ffmpeg | `mwader/static-ffmpeg:9.0.2-1` | 9.0.2 | Static binaries copied into n8n image (base is a Docker Hardened Image — no package manager) |
+| Caddy | `caddy:2-alpine` | 2.11.7 | Pinned to major version 2 |
 | Whisper | `ghcr.io/speaches-ai/speaches:latest-cpu` | (see digest below) | Floating tag |
 
 ## Development Stack
 
 | Service | Image | Tested Version | Notes |
 |---------|-------|----------------|-------|
-| [n8n-mcp](https://github.com/czlonkowski/n8n-mcp) | `ghcr.io/czlonkowski/n8n-mcp:2.62.0` | 2.62.0 | Pinned; node DB built against n8n 2.27.4 — keep aligned with instance version (see note below) |
-| [postgres-mcp](https://github.com/crystaldba/postgres-mcp) | `crystaldba/postgres-mcp:latest` | (see digest below) | Floating tag |
+| [n8n-mcp](https://github.com/czlonkowski/n8n-mcp) | `ghcr.io/czlonkowski/n8n-mcp:2.101.0` | 2.101.0 | Pinned; paired with n8n 2.46.x — keep aligned with instance version (see note below) |
+| [postgres-mcp](https://github.com/crystaldba/postgres-mcp) | `crystaldba/postgres-mcp:latest` | v0.3.0 (May 2025) | Floating tag, but upstream is dormant — see note below |
 | pgAdmin | `dpage/pgadmin4:latest` | (see digest below) | Floating tag |
 
 ## Tested Image Digests
 
-For reproducible builds, use these full digests (tested July 2026):
+For reproducible builds, use these full digests (tested November 2026):
 
 ```
 ghcr.io/speaches-ai/speaches@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
-ghcr.io/czlonkowski/n8n-mcp@sha256:b73a497bcb6dd7dd59ae1138f22c0703d95e049864ef7389bd3f960caeb56d57
+ghcr.io/czlonkowski/n8n-mcp@sha256:0803ecd2a9df1863f805d4ceca84ca69e1337eb775b55eb30aef518a110c8928
 crystaldba/postgres-mcp@sha256:dbbd346860d29f1543e991f30f3284bf4ab5f096d049ecc3426528f20b1b6e6b
-dpage/pgadmin4@sha256:40fa840c5bb7c8463957f1255b01283732c2d8c9396a956d180f8e6c296753b3
+dpage/pgadmin4@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
 ```
 
 ## Pinning Versions
@@ -43,7 +43,7 @@ whisper:
   image: ghcr.io/speaches-ai/speaches@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
 
 # n8n.Dockerfile
-FROM docker.n8n.io/n8nio/n8n:2.29.3
+FROM docker.n8n.io/n8nio/n8n:2.46.6
 ```
 
 ## Updating Images
@@ -65,6 +65,11 @@ the base image, pull the same tag from Docker Hub and retag:
 
 ## Compatibility Notes
 
+- **n8n 2.29.3 → 2.46.6 (November 2026)**: straight rebuild; 116 DB migrations ran
+  cleanly, both memo workflows stayed published, webhook path verified end-to-end.
+  `N8N_RUNNERS_ENABLED` removed from `docker-compose.yml` (runners are default-on in
+  2.x and the variable is flagged deprecated). Volume backups pre-upgrade in
+  `~/backups/compose-hub/volumes/` (2026-11-04).
 - **n8n 2.x migration (July 2026)**: migrated 1.123.5 → 1.123.63 → 2.29.3. The 2.0
   default flips that affect LIMA are set explicitly in `docker-compose.yml`
   (`NODES_EXCLUDE=[]`, `N8N_RESTRICT_FILE_ACCESS_TO=/data`,
@@ -83,6 +88,12 @@ the base image, pull the same tag from Docker Hub and retag:
   a specific n8n version (it does not introspect the live instance). Pin an n8n-mcp
   release whose bundled n8n matches the instance; when bumping n8n, bump n8n-mcp too.
   For historical reference: the last n8n-mcp built against n8n 1.123.x was 2.29.5.
+- **postgres-mcp is dormant upstream** (checked 2026-11-04: last release v0.3.0 and
+  last Docker image May 2025, one commit since May 2026, ~100 open issues). It still
+  works against Postgres 17 and only n8n's own schema lives in the DB, so it was kept.
+  **When LIMA next gets real DB work** (pgvector transcript embeddings, semantic search),
+  evaluate [DBHub](https://github.com/bytebase/dbhub) (Bytebase, actively maintained,
+  Postgres + read-only mode) as the replacement before building on postgres-mcp.
 - **postgres-mcp credentials**: passed via `PGUSER`/`PGPASSWORD` env vars, not embedded
   in `DATABASE_URI` — passwords containing URL-special characters (`@ : / #`) break
   URI parsing (symptom: "label empty or too long" connection errors).

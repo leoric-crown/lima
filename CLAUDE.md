@@ -121,6 +121,7 @@ Required in `.env` (generate with `openssl rand -base64 32` or `openssl rand -he
 Optional:
 - `N8N_API_KEY`: Generate in n8n UI (Settings > API) for workflow seeding and n8n-mcp
 - `N8N_PORT`: External port for n8n (default: 5678)
+- `N8N_PATH`: Base path the n8n editor is published under via the LIMA Caddy (default `/`; e.g. `/n8n/`). n8n keeps serving at its root, Caddy strips the prefix. `WEBHOOK_URL` must end with the same path; the recorder's `/webhook/*` keeps working at the root
 - `LOCAL_LLM_PORT`: Port for local LLM (llama-swap: 9292 recommended; Ollama: 11434; LM Studio: 1234)
 - `LLM_MODEL`: LLM model name for workflows (must support tool calling; `qwen3-coder-30b`-class recommended, avoid thinking models and `gpt-oss-20b` for tool loops — see `docs/benchmarks.md`)
 - `WHISPER_MODEL`: Default `Systran/faster-whisper-base`, options include tiny/small/medium/large-v3
