@@ -22,6 +22,11 @@ make dev-down           # Stop dev stack
 make whisper-native     # Start native whisper in background
 make whisper-native-stop # Stop native whisper
 
+# Local LLM (llama-swap; systemd user unit if installed, else prints the command)
+make llm-start          # Start llama-swap (models load on first request, TTL unload)
+make llm-unload         # Release VRAM now (before gaming)
+make llm-stop           # Stop llama-swap
+
 # First-time setup
 make setup              # Interactive wizard (build, configure, seed)
 make seed               # Import workflows & credentials only (detects duplicates)

@@ -72,6 +72,29 @@ llama-swap -config ~/.config/llama-swap/config.yaml -listen :9292 -watch-config
 
 The dashboard at `http://localhost:9292` shows loaded models and logs.
 `POST /api/models/unload` force-unloads instantly (handy before gaming).
+
+To run it as a manual-start systemd user service instead of a terminal tab,
+save this as `~/.config/systemd/user/llama-swap.service` and
+`systemctl --user daemon-reload` (don't `enable` it unless you want it on every
+boot — models only load on request, but the proxy itself stays resident):
+
+```ini
+[Unit]
+Description=llama-swap LLM proxy (on-demand model spawn, TTL unload)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/llama-swap -config %h/.config/llama-swap/config.yaml -listen :9292 -watch-config
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+With the unit in place, `make llm-start` / `make llm-stop` wrap it, and
+`make llm-unload` releases VRAM immediately. `make status` reports the
+backend, loaded models and GPU memory either way.
 If n8n runs in Docker and the server on the host, allow the Docker subnets
 through your firewall and use the host's LAN IP in the credential (same pattern
 as [native whisper](native-whisper.md)).

@@ -5,7 +5,8 @@
 export
 
 .PHONY: up down dev-up dev-down update status hooks pre-commit seed setup \
-        whisper-native whisper-native-stop whisper-native-logs whisper-native-status
+        whisper-native whisper-native-stop whisper-native-logs whisper-native-status \
+        llm-start llm-stop llm-unload
 
 up:
 	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
@@ -28,7 +29,7 @@ update:
 	docker compose up -d
 
 status:
-	@uv run python -c "import subprocess,re; out=subprocess.run(['docker','compose','ps','--format','table {{.Name}}\t{{.Status}}\t{{.Ports}}'],capture_output=True,text=True).stdout; print(re.sub(r'\[::\][^,]*,?|0\.0\.0\.0:(\d+)->\d+/tcp|[\d]+/(tcp|udp),? *|, *$$|  +:',lambda m:':'+m.group(1) if m.group(1) else '',out)); r=subprocess.run(['uv','run','python','scripts/whisper-native.py','status'],capture_output=True,text=True); print(f'Native Whisper: {r.stdout.strip()}')"
+	@uv run python scripts/status.py
 
 hooks:
 	pre-commit install || uvx pre-commit install
@@ -57,3 +58,28 @@ whisper-native-status:
 
 whisper-native-logs:
 	@uv run python scripts/whisper-native.py logs
+
+# Local LLM backend (llama-swap, recommended — see docs/customizing-your-ai.md).
+# Uses the systemd user unit if one is installed, otherwise prints the foreground
+# command. Models load on first request and unload after their TTL; llm-unload
+# frees VRAM immediately (e.g. before gaming).
+LLM_PORT := $(or $(LOCAL_LLM_PORT),9292)
+llm-start:
+	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
+		systemctl --user start llama-swap.service && echo "llama-swap started on :$(LLM_PORT) (models load on first request)"; \
+	else \
+		echo "No llama-swap.service user unit. Run in a terminal:"; \
+		echo "  llama-swap -config ~/.config/llama-swap/config.yaml -listen :$(LLM_PORT) -watch-config"; \
+	fi
+
+llm-stop:
+	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
+		systemctl --user stop llama-swap.service && echo "llama-swap stopped"; \
+	else \
+		echo "No llama-swap.service user unit; stop the foreground llama-swap process instead."; \
+	fi
+
+llm-unload:
+	@curl -sf -X POST http://localhost:$(LLM_PORT)/api/models/unload >/dev/null \
+		&& echo "Unloaded all models on :$(LLM_PORT) (VRAM released)" \
+		|| echo "Nothing to unload (no llama-swap on :$(LLM_PORT))"

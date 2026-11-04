@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""LIMA stack status: containers, access URLs, speech-to-text and LLM backends.
+
+Run via `make status` (the Makefile exports .env) or directly:
+    uv run python scripts/status.py
+
+Stdlib only. Every probe has a short timeout and degrades to a one-line
+"not reachable" so the report always completes.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TIMEOUT = 2.0
+
+
+# --------------------------------------------------------------------------- env
+def load_dotenv() -> None:
+    """Populate os.environ from .env without overriding existing values."""
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        return
+    for raw in env_file.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip("'\"")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def env(key: str, default: str = "") -> str:
+    return os.environ.get(key, default) or default
+
+
+# ------------------------------------------------------------------------ http
+def get_json(url: str, timeout: float = TIMEOUT):
+    """GET url, return (status_code, parsed_json_or_None). Never raises."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(body)
+            except json.JSONDecodeError:
+                return resp.status, None
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except Exception:  # noqa: BLE001 - connection refused, timeout, DNS
+        return 0, None
+
+
+def head_ok(url: str) -> bool:
+    code, _ = get_json(url)
+    return 200 <= code < 400
+
+
+# ------------------------------------------------------------------------ out
+def header(title: str) -> None:
+    print(f"\n{title}")
+    print("-" * len(title))
+
+
+def row(label: str, value: str) -> None:
+    print(f"  {label:<18} {value}")
+
+
+# ------------------------------------------------------------------- sections
+def containers() -> set[str]:
+    """Print the compose table; return the set of running service names."""
+    header("Containers")
+    cmd = [
+        "docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.dev.yml",
+        "ps", "--format", "table {{.Service}}\t{{.Status}}\t{{.Ports}}",
+    ]
+    try:
+        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=20).stdout
+    except Exception as exc:  # noqa: BLE001
+        print(f"  docker compose ps failed: {exc}")
+        return set()
+    # Compact the ports column: drop IPv6 duplicates and container-side ports.
+    out = re.sub(r"\[::\][^,]*,?", "", out)
+    out = re.sub(r"(\d+\.\d+\.\d+\.\d+):(\d+)->\d+/tcp", r"\1:\2", out)
+    out = re.sub(r"\b\d+/(tcp|udp),? *", "", out)
+    out = re.sub(r",\s*$", "", out, flags=re.M)
+    lines = [l.rstrip() for l in out.splitlines() if l.strip()]
+    if len(lines) <= 1:
+        print("  (no containers running — `make up` or `make dev-up`)")
+        return set()
+    for line in lines:
+        print("  " + line)
+    return {l.split()[0] for l in lines[1:] if "Up" in l}
+
+
+def urls(running: set[str]) -> None:
+    header("Access URLs")
+    n8n_port = env("N8N_PORT", "5678")
+    caddy_port = env("CADDY_PORT", "8888")
+    path = env("N8N_PATH", "/")
+    if not path.startswith("/"):
+        path = "/" + path
+    if not path.endswith("/"):
+        path += "/"
+    proto, host = env("N8N_PROTOCOL", "http"), env("N8N_HOST", "localhost")
+    public = f"{proto}://{host}"
+    local = f"http://localhost:{caddy_port}"
+
+    if host not in ("localhost", "127.0.0.1"):
+        row("n8n editor", f"{public}{path}")
+        row("", f"{local}{path}  (local, via LIMA Caddy)")
+        row("recorder", f"{public}/lima/recorder/")
+        row("", f"{local}/lima/recorder/  (local)")
+    else:
+        row("n8n editor", f"{local}{path}")
+        row("recorder", f"{local}/lima/recorder/")
+    row("n8n direct", f"http://localhost:{n8n_port}/  (no base path)")
+    webhook = env("WEBHOOK_URL", f"http://localhost:{n8n_port}/")
+    row("memo webhook", f"{webhook.rstrip('/')}/webhook/memo")
+
+    if "n8n-mcp" in running:
+        row("n8n-mcp", f"http://localhost:{env('MCP_PORT', '8042')}/mcp  (Bearer MCP_AUTH_TOKEN)")
+    if "postgres-mcp" in running:
+        row("postgres-mcp", f"http://localhost:{env('POSTGRES_MCP_PORT', '8700')}/sse")
+    if "pgadmin" in running:
+        row("pgAdmin", f"http://localhost:{env('PGADMIN_PORT', '5050')}/")
+
+    llm_port = env("LOCAL_LLM_PORT", "9292")
+    llm_up = head_ok(f"http://localhost:{llm_port}/v1/models")
+    row("LLM backend", f"http://localhost:{llm_port}/  " + ("(dashboard + OpenAI API at /v1)" if llm_up else "(not running — see LLM backend below)"))
+
+    if shutil.which("tailscale"):
+        try:
+            ts = subprocess.run(["tailscale", "serve", "status"], capture_output=True,
+                                text=True, timeout=5).stdout.strip()
+        except Exception:  # noqa: BLE001
+            ts = ""
+        if ts and "No serve config" not in ts:
+            first = ts.splitlines()[0]
+            row("tailscale serve", first)
+        else:
+            row("tailscale serve", "not configured (docs/using-lima-on-your-phone.md)")
+
+
+def speech_to_text(running: set[str]) -> None:
+    header("Speech-to-text")
+    docker_port = env("WHISPER_PORT", "9000")
+    if "whisper" in running:
+        code, models = get_json(f"http://localhost:{docker_port}/v1/models")
+        names = [m.get("id") for m in (models or {}).get("data", [])] if code == 200 else []
+        row("docker whisper", f":{docker_port}  " + (", ".join(names) if names else f"HTTP {code or 'unreachable'}"))
+    else:
+        row("docker whisper", "not running")
+
+    native_port = env("NATIVE_WHISPER_PORT", "9001")
+    code, health = get_json(f"http://localhost:{native_port}/health")
+    if code == 200 and isinstance(health, dict):
+        loaded = "loaded" if health.get("model_loaded") else "idle (unloaded)"
+        row("native whisper", f":{native_port}  {health.get('model', '?')} on {health.get('device', '?')}, {loaded}")
+    else:
+        row("native whisper", f":{native_port}  not running (make whisper-native)")
+
+
+def llm() -> None:
+    header("LLM backend")
+    port = env("LOCAL_LLM_PORT", "9292")
+    wanted = env("LLM_MODEL", "")
+    base = f"http://localhost:{port}"
+
+    code, models = get_json(f"{base}/v1/models")
+    if code != 200:
+        row("endpoint", f"{base}  not reachable (HTTP {code or 'connection refused'})")
+        if wanted:
+            row("LLM_MODEL", wanted)
+        row("start", llm_start_hint(port))
+        return
+    names = [m.get("id", "?") for m in (models or {}).get("data", [])]
+    row("endpoint", f"{base}  ({len(names)} models)")
+    if wanted:
+        mark = "✓ available" if wanted in names else "✗ NOT in model list"
+        row("LLM_MODEL", f"{wanted}  {mark}")
+
+    # llama-swap exposes /running; LM Studio / Ollama return 404 here.
+    code, running = get_json(f"{base}/running")
+    if code == 200 and isinstance(running, dict):
+        loaded = running.get("running") or []
+        if loaded:
+            for m in loaded:
+                row("loaded", f"{m.get('model')}  [{m.get('state')}]  ttl {m.get('ttl', '?')}s")
+        else:
+            row("loaded", "none (VRAM released)")
+    row("models", ", ".join(names) if names else "(none)")
+    if code == 200:
+        row("manage", "make llm-unload (free VRAM now)  ·  make llm-stop  ·  dashboard " + base)
+
+    if shutil.which("nvidia-smi"):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used,memory.total,utilization.gpu",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5).stdout.strip()
+            used, total, util = [x.strip() for x in out.split(",")]
+            row("gpu", f"{int(used) / 1024:.1f} / {int(total) / 1024:.1f} GiB VRAM, {util}% util")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def llm_start_hint(port: str) -> str:
+    """Best-effort start instructions keyed on the conventional port."""
+    if port == "9292":
+        has_unit = False
+        try:
+            units = subprocess.run(["systemctl", "--user", "list-unit-files"],
+                                   capture_output=True, text=True, timeout=5).stdout
+            has_unit = "llama-swap.service" in units
+        except Exception:  # noqa: BLE001
+            pass
+        if has_unit:
+            return "make llm-start  (systemd user unit llama-swap.service)"
+        return "llama-swap -config ~/.config/llama-swap/config.yaml -listen :9292 -watch-config"
+    if port == "1234":
+        return "open LM Studio → Developer → Start Server"
+    if port == "11434":
+        return "ollama serve"
+    return "start your OpenAI-compatible server on this port (docs/customizing-your-ai.md)"
+
+
+def main() -> int:
+    load_dotenv()
+    running = containers()
+    urls(running)
+    speech_to_text(running)
+    llm()
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
