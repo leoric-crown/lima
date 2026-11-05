@@ -225,6 +225,26 @@ Following the three "aha moments" from the talk: **Accessible → Practical → 
 - Store timezone in file metadata for audit trail
 
 
+#### Extraction Fidelity: Currency & Spoken Numbers
+**Status:** Prompt tweak tested (2026-11-04); eval, parity and monitoring follow-ups open
+
+**Problem:** The production prompt lets the model invent a currency. A memo saying "budget around forty thousand" came back as "$40,000" in one run and "40,000 EUR" in another, which breaks rule 1 ("never invent information"). A bare "$" is ambiguous anyway: in Mexico it means pesos. Worse, one Spanish run turned "ochocientos mil pesos" into "80,000 pesos" in a key point while the summary said "800 mil" — a 10× error in the field most likely to drive a decision.
+
+**Tested fix** (student `lima-extractor-4b-opus`, temperature 0.2, 4 cases × 1 run — evidence, not proof): append to the system prompt:
+
+> 5. Money: keep amounts and currencies exactly as spoken. If the speaker names a currency, write its ISO code (USD 40,000; MXN 40,000; EUR 40,000). If no currency is named, write the number without a symbol and add an open question asking which currency. Never use a bare "$"; it can mean USD or MXN.
+
+Result: no invented symbols; an unstated currency becomes the open question "What currency is the forty thousand budget in?"; 800,000 pesos stayed consistent; action items and questions unchanged. The model keeps spoken currency words ("dollars", "pesos") instead of converting to ISO codes, which is arguably the safer behavior.
+
+**Follow-ups:**
+- [ ] Apply (or confirm) rule 5 in the live n8n prompt and mirror it into `finetune/extraction_task.py` in the same commit (train/serve parity)
+- [ ] Re-run `scripts/benchmark_extraction.py` (student + 30B) with the new prompt; check the held-out slices for regressions
+- [ ] Add currency/number cases to the eval set: unstated currency, EN/ES spoken amounts ("ochocientos mil"), mixed currencies; if the student under-follows the rule, add them to the distillation corpus
+- [ ] Number-fidelity guard: a deterministic check that every amount in the note appears in the transcript (after normalizing spoken numbers), flagging mismatches for review
+- [ ] Feedback + monitoring loop: a way to flag a wrong field on a note; flagged notes become eval candidates; periodic sample review of production notes
+- [ ] Decide an output-language policy for Spanish memos (runs alternate between English and Spanish notes)
+- [ ] Extracted `tags` don't reach the note frontmatter (only `memo` appears) — check the Format Full Markdown node
+
 #### Migrate Recorder UI serving from n8n webhook to Caddy (pure static serving)
   - Purpose: Decouple UI from workflow engine, faster load times
   - Access: http://localhost:8888/recorder
