@@ -66,13 +66,52 @@ def head_ok(url: str) -> bool:
 
 
 # ------------------------------------------------------------------------ out
+# Minimal ANSI color, same palette as `make help`: bold section titles, cyan
+# labels, green/yellow/red only on state words, dim for hints. Off when stdout
+# is not a terminal or NO_COLOR is set; FORCE_COLOR turns it on regardless.
+def _use_color() -> bool:
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    return sys.stdout.isatty()
+
+
+COLOR = _use_color()
+
+
+def paint(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if COLOR and text else text
+
+
+def bold(t: str) -> str: return paint("1", t)
+def dim(t: str) -> str: return paint("2", t)
+def cyan(t: str) -> str: return paint("36", t)
+def ok(t: str) -> str: return paint("32", t)
+def warn(t: str) -> str: return paint("33", t)
+def bad(t: str) -> str: return paint("31", t)
+
+
 def header(title: str) -> None:
-    print(f"\n{title}")
-    print("-" * len(title))
+    print(f"\n{bold(title)}")
+    print(dim("-" * len(title)))
 
 
 def row(label: str, value: str) -> None:
-    print(f"  {label:<18} {value}")
+    print(f"  {cyan(f'{label:<18}')} {value}")
+
+
+def with_note(value: str, note: str) -> str:
+    """`value  (note)` with the note dimmed — URLs stand out, hints recede."""
+    return f"{value}  {dim(note)}"
+
+
+def color_container_status(line: str) -> str:
+    line = re.sub(r"\((healthy)\)", lambda m: "(" + ok(m.group(1)) + ")", line)
+    line = re.sub(r"\((health: starting|starting)\)", lambda m: "(" + warn(m.group(1)) + ")", line)
+    line = re.sub(r"\((unhealthy)\)", lambda m: "(" + bad(m.group(1)) + ")", line)
+    line = re.sub(r"\b(Exited \(\d+\)|Restarting|Paused|Dead)", lambda m: bad(m.group(1)), line)
+    return line
 
 
 # ------------------------------------------------------------------- sections
@@ -95,10 +134,11 @@ def containers() -> set[str]:
     out = re.sub(r",\s*$", "", out, flags=re.M)
     lines = [l.rstrip() for l in out.splitlines() if l.strip()]
     if len(lines) <= 1:
-        print("  (no containers running — `make up` or `make dev-up`)")
+        print("  " + warn("(no containers running — `make up` or `make dev-up`)"))
         return set()
-    for line in lines:
-        print("  " + line)
+    print("  " + dim(lines[0]))
+    for line in lines[1:]:
+        print("  " + color_container_status(line))
     return {l.split()[0] for l in lines[1:] if "Up" in l}
 
 
@@ -117,18 +157,18 @@ def urls(running: set[str]) -> None:
 
     if host not in ("localhost", "127.0.0.1"):
         row("n8n editor", f"{public}{path}")
-        row("", f"{local}{path}  (local, via LIMA Caddy)")
+        row("", with_note(f"{local}{path}", "(local, via LIMA Caddy)"))
         row("recorder", f"{public}/lima/recorder/")
-        row("", f"{local}/lima/recorder/  (local)")
+        row("", with_note(f"{local}/lima/recorder/", "(local)"))
     else:
         row("n8n editor", f"{local}{path}")
         row("recorder", f"{local}/lima/recorder/")
-    row("n8n direct", f"http://localhost:{n8n_port}/  (no base path)")
+    row("n8n direct", with_note(f"http://localhost:{n8n_port}/", "(no base path)"))
     webhook = env("WEBHOOK_URL", f"http://localhost:{n8n_port}/")
     row("memo webhook", f"{webhook.rstrip('/')}/webhook/memo")
 
     if "n8n-mcp" in running:
-        row("n8n-mcp", f"http://localhost:{env('MCP_PORT', '8042')}/mcp  (Bearer MCP_AUTH_TOKEN)")
+        row("n8n-mcp", with_note(f"http://localhost:{env('MCP_PORT', '8042')}/mcp", "(Bearer MCP_AUTH_TOKEN)"))
     if "postgres-mcp" in running:
         row("postgres-mcp", f"http://localhost:{env('POSTGRES_MCP_PORT', '8700')}/sse")
     if "pgadmin" in running:
@@ -138,18 +178,19 @@ def urls(running: set[str]) -> None:
 
     llm_port = env("LOCAL_LLM_PORT", "9292")
     llm_up = head_ok(f"http://localhost:{llm_port}/v1/models")
-    row("LLM backend", f"http://localhost:{llm_port}/  " + ("(dashboard + OpenAI API at /v1)" if llm_up else "(not running — see LLM backend below)"))
+    llm_note = dim("(dashboard + OpenAI API at /v1)") if llm_up else warn("(not running — see LLM backend below)")
+    row("LLM backend", f"http://localhost:{llm_port}/  {llm_note}")
     for public in tailnet_urls_for(ts, llm_port):
-        row("", f"{public}/  (tailnet)")
+        row("", with_note(f"{public}/", "(tailnet)"))
 
     if shutil.which("tailscale"):
         if ts and "No serve config" not in ts:
             lines = [l for l in ts.splitlines() if l.strip()]
-            row("tailscale serve", lines[0] + "  (persists across up/down)")
+            row("tailscale serve", with_note(lines[0], "(persists across up/down)"))
             for extra in lines[1:]:
-                row("", extra.strip())
+                row("", dim(extra.strip()))
         else:
-            row("tailscale serve", "not configured (docs/using-lima-on-your-phone.md)")
+            row("tailscale serve", warn("not configured") + dim(" (docs/using-lima-on-your-phone.md)"))
 
 
 def speech_to_text(running: set[str]) -> None:
@@ -158,17 +199,17 @@ def speech_to_text(running: set[str]) -> None:
     if "whisper" in running:
         code, models = get_json(f"http://localhost:{docker_port}/v1/models")
         names = [m.get("id") for m in (models or {}).get("data", [])] if code == 200 else []
-        row("docker whisper", f":{docker_port}  " + (", ".join(names) if names else f"HTTP {code or 'unreachable'}"))
+        row("docker whisper", f":{docker_port}  " + (", ".join(names) if names else bad(f"HTTP {code or 'unreachable'}")))
     else:
-        row("docker whisper", "not running")
+        row("docker whisper", warn("not running"))
 
     native_port = env("NATIVE_WHISPER_PORT", "9001")
     code, health = get_json(f"http://localhost:{native_port}/health")
     if code == 200 and isinstance(health, dict):
-        loaded = "loaded" if health.get("model_loaded") else "idle (unloaded)"
+        loaded = ok("loaded") if health.get("model_loaded") else dim("idle (unloaded)")
         row("native whisper", f":{native_port}  {health.get('model', '?')} on {health.get('device', '?')}, {loaded}")
     else:
-        row("native whisper", f":{native_port}  not running (make whisper-native)")
+        row("native whisper", f":{native_port}  " + warn("not running") + dim(" (make whisper-native)"))
 
 
 def llm() -> None:
@@ -179,18 +220,19 @@ def llm() -> None:
 
     unit = llm_unit_state()
     if unit:
-        row("unit", f"llama-swap.service  {unit}")
+        tint = ok if unit == "active" else warn if unit == "inactive" else bad
+        row("unit", f"llama-swap.service  {tint(unit)}")
     code, models = get_json(f"{base}/v1/models")
     if code != 200:
-        row("endpoint", f"{base}  not reachable (HTTP {code or 'connection refused'})")
+        row("endpoint", f"{base}  " + warn("not reachable") + dim(f" (HTTP {code or 'connection refused'})"))
         if wanted:
             row("LLM_MODEL", wanted)
         row("start", llm_start_hint(port))
         return
     names = [m.get("id", "?") for m in (models or {}).get("data", [])]
-    row("endpoint", f"{base}  ({len(names)} models)")
+    row("endpoint", with_note(base, f"({len(names)} models)"))
     if wanted:
-        mark = "✓ available" if wanted in names else "✗ NOT in model list"
+        mark = ok("✓ available") if wanted in names else bad("✗ NOT in model list")
         row("LLM_MODEL", f"{wanted}  {mark}")
 
     # llama-swap exposes /running; LM Studio / Ollama return 404 here.
@@ -199,12 +241,13 @@ def llm() -> None:
         loaded = running.get("running") or []
         if loaded:
             for m in loaded:
-                row("loaded", f"{m.get('model')}  [{m.get('state')}]  ttl {m.get('ttl', '?')}s")
+                state = ok(f"[{m.get('state')}]")
+                row("loaded", f"{m.get('model')}  {state}  ttl {m.get('ttl', '?')}s")
         else:
-            row("loaded", "none (VRAM released)")
-    row("models", ", ".join(names) if names else "(none)")
+            row("loaded", dim("none (VRAM released)"))
+    row("models", ", ".join(names) if names else dim("(none)"))
     if code == 200:
-        row("manage", "make llm-unload (free VRAM now)  ·  make llm-stop  ·  dashboard " + base)
+        row("manage", dim("make llm-unload (free VRAM now)  ·  make llm-stop  ·  dashboard " + base))
 
     if shutil.which("nvidia-smi"):
         try:
