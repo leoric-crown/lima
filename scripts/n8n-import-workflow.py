@@ -102,7 +102,7 @@ def find_duplicate(name: str, n8n_url: str, api_key: str) -> dict | None:
     return None
 
 
-DEFAULT_LLM_MODEL = "openai/gpt-oss-20b"  # Model name in seed workflow files
+DEFAULT_LLM_MODEL = "qwen3-coder-30b"  # Model name in seed workflow files (replaced by LLM_MODEL from .env)
 
 
 def apply_replacements(

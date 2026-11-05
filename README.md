@@ -17,7 +17,7 @@
 ### Prerequisites
 
 - **Docker** ([Desktop](https://docker.com) for personal use, [Engine](https://docs.docker.com/engine/install/) for Linux/corporate)
-- **Local LLM**: [LM Studio](https://lmstudio.ai/) (recommended), [Ollama](https://ollama.ai/), or any OpenAI-compatible server (llama-swap, vLLM, ...)
+- **Local LLM**: any OpenAI-compatible server. [llama-swap](https://github.com/mostlygeek/llama-swap) + [llama.cpp](https://github.com/ggml-org/llama.cpp) is recommended on NVIDIA/Linux ([measured](docs/benchmarks.md)); [LM Studio](https://lmstudio.ai/) is the friendliest path on macOS; [Ollama](https://ollama.ai/) works with caveats for agent workflows
 - **uv**: [astral.sh/uv](https://astral.sh/uv/) - Python package manager for LIMA's scripts
 - **make**: Usually pre-installed (see [Getting Started](docs/getting-started.md) if missing)
 
@@ -36,13 +36,13 @@ The interactive wizard will:
 - Build and start Docker services
 - Wait for n8n to be ready
 - Guide you through creating an n8n API key
-- Configure your LLM (LM Studio or Ollama)
+- Configure your LLM endpoint (llama-swap, LM Studio, Ollama, ...)
 - Import the Voice Memo workflows
 
 ### 2. Activate and Record
 
-1. Start your local LLM server (LM Studio: Developer → Start Server; or Ollama, llama-swap, etc.)
-2. In n8n (http://localhost:5678), open **Voice Memo Processor (Speaches)** and **Publish** it (n8n 2.x replaced the Active toggle with Save/Publish — a workflow runs its published version)
+1. Start your local LLM server (`make llm-start` for llama-swap; LM Studio: Developer → Start Server)
+2. In n8n (http://localhost:5678), open **Voice Memo Processor 0.3.1 (Speaches)** and **Publish** it (n8n 2.x replaced the Active toggle with Save/Publish — a workflow runs its published version)
 3. Open http://localhost:8888/lima/recorder/
 4. Click the microphone, speak, click again to process
 
@@ -70,6 +70,30 @@ The workflow:
 2. Extracts title, summary, key points, action items via local LLM
 3. Generates Obsidian-compatible markdown with YAML frontmatter
 4. Saves to `data/notes/` and archives audio to `data/audio-archive/`
+
+---
+
+## The Extraction Model
+
+The "AI Analysis" step is a plain OpenAI-compatible chat call, so any local model
+with tool calling works. The seeded workflows default to `qwen3-coder-30b`. For
+the extraction step itself, this repo also contains a complete distillation
+pipeline that trains a **4B-parameter student** to do the job in a quarter of
+the memory:
+
+| Deployed Q4_K_M, same held-out eval, blind judge | hallucinated items / memo | action-item recall | VRAM |
+|---|---|---|---|
+| qwen3-coder-30b (local teacher) | 0.78 | 0.94 | 19.6 GB |
+| qwen3-4b (base, untuned) | 2.09 | 0.99 | 5.2 GB |
+| **lima-extractor-4b-opus** (QLoRA, Claude Opus labels) | **0.67** | 0.98 | **5.2 GB** |
+
+The student is Qwen3-4B fine-tuned with QLoRA (~9 minutes on one RTX 4090) on
+~430 transcript→note pairs labeled by a frontier teacher. Grounding is scored
+by a judge from a different model family against a reference extracted blind
+from each transcript, never from the model outputs. The weights are not
+published; the full recipe, corpus, eval harness, and every measured number are
+in [`finetune/README.md`](finetune/README.md) and
+[`docs/benchmarks.md`](docs/benchmarks.md).
 
 ---
 
@@ -124,12 +148,14 @@ lms log stream --source server # View LM Studio Server logs
 | [Troubleshooting](docs/troubleshooting.md) | Common issues |
 | [Audio Processing](docs/audio-processing-guide.md) | Long recordings, ffmpeg |
 | [Native Whisper](docs/native-whisper.md) | GPU acceleration |
+| [Benchmarks](docs/benchmarks.md) | Measured LLM serving-layer and Whisper model comparisons |
 
 ### For Developers
 
 | Resource | Description |
 |----------|-------------|
 | [MCP Setup](docs/MCP_SETUP.md) | AI-assisted workflow development |
+| [Fine-tuning](finetune/README.md) | Distilling the extraction step into a 4B model: corpus, QLoRA, blind eval |
 | [BACKLOG](BACKLOG.md) | Ideas and future directions |
 
 ---
@@ -152,4 +178,5 @@ The [BACKLOG](BACKLOG.md) is full of ideas waiting to be explored:
 - **n8n** workflow automation (custom image with ffmpeg)
 - **Whisper** (Speaches) for transcription
 - **Caddy** reverse proxy
-- **LM Studio**, **Ollama**, or any OpenAI-compatible server for local LLM inference
+- **llama-swap + llama.cpp** (or LM Studio, Ollama, any OpenAI-compatible server) for local LLM inference
+- **lima-extractor-4b**: optional QLoRA fine-tune of Qwen3-4B for the extraction step ([finetune/](finetune/README.md))

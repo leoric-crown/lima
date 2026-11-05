@@ -24,8 +24,9 @@ Before starting, install:
   > - **Windows:** [Docker Engine in WSL2](https://dev.to/bowmanjd/install-docker-on-windows-wsl-without-docker-desktop-34m9) (use `wsl docker ...` from PowerShell)
   > - **macOS:** [Colima](https://github.com/abiosoft/colima) or [Podman](https://podman.io/)
 - **Local LLM** - One of:
-  - [LM Studio](https://lmstudio.ai/) (recommended) - GUI app, beginner-friendly
-  - [Ollama](https://ollama.ai/) - CLI-based, simpler setup
+  - [llama-swap](https://github.com/mostlygeek/llama-swap) + [llama.cpp](https://github.com/ggml-org/llama.cpp) (recommended on NVIDIA/Linux) - zero idle VRAM, cleanest tool calling in LIMA's own tests ([benchmarks](benchmarks.md))
+  - [LM Studio](https://lmstudio.ai/) - GUI app, friendliest on macOS
+  - [Ollama](https://ollama.ai/) - CLI-based, works with caveats for agent workflows
 - **make** (for running setup/management commands):
   - macOS: `xcode-select --install`
   - Linux (Debian/Ubuntu): `sudo apt install make`
@@ -137,16 +138,16 @@ make seed
 ```
 
 This imports from `workflows/seed/`:
-- **Voice Memo Processor (Speaches)** - Uses Docker Whisper (recommended for most users)
-- **Voice Memo Processor (CUDA/MLX)** - Uses native GPU whisper (see [Native Whisper](native-whisper.md))
-- **LM Studio Local** credential (pre-configured)
+- **Voice Memo Processor 0.3.1 (Speaches)** - Uses Docker Whisper (recommended for most users)
+- **Voice Memo Processor 0.3.1 (CUDA/MLX)** - Uses native GPU whisper (see [Native Whisper](native-whisper.md))
+- **Local model** credential (OpenAI-compatible, pointed at your LLM server's port)
 
 > **Safe to run multiple times** - `make seed` checks for duplicates by workflow name and prompts before overwriting. If you rename a workflow, it won't be affected by future seed runs.
 
 **Platform notes:**
 - **macOS/Windows:** Works out of the box
 - **Linux:** `make seed` auto-replaces `host.docker.internal` with your machine's IP
-- **Ollama users:** Set `LOCAL_LLM_PORT=11434` in `.env` before seeding
+- **LLM settings:** Set `LOCAL_LLM_PORT` (llama-swap 9292, Ollama 11434, LM Studio 1234) and `LLM_MODEL` (the name your server reports) in `.env` before seeding
 
 <details>
 <summary><b>Manual import (if seed fails)</b></summary>
@@ -155,7 +156,7 @@ This imports from `workflows/seed/`:
 2. Copy the entire JSON
 3. In n8n, create a new workflow and press `Ctrl+V` / `Cmd+V`
 4. Create credential manually: **Settings → Credentials → Add → OpenAI API**
-   - Name: `LM Studio Local`
+   - Name: `Local model`
    - API Key: `lm-studio`
    - Base URL: `http://host.docker.internal:1234/v1`
 </details>
@@ -167,8 +168,8 @@ This imports from `workflows/seed/`:
 Imported workflows are **inactive** by default:
 
 1. Open http://localhost:5678/home/workflows
-2. Click on **Voice Memo Processor (Speaches)** (or the CUDA/MLX version if using native whisper)
-3. Toggle **Inactive → Active** in the top right
+2. Click on **Voice Memo Processor 0.3.1 (Speaches)** (or the CUDA/MLX version if using native whisper)
+3. Click **Publish** in the top right (n8n 2.x replaced the Active toggle with Save/Publish; a workflow runs its published version)
 
 The workflow now listens for:
 - Files dropped in `data/voice-memos/`
@@ -182,9 +183,15 @@ The workflow now listens for:
 
 Before recording, ensure your LLM is running:
 
+**llama-swap (recommended on NVIDIA/Linux):**
+```bash
+make llm-start    # models load on first request, unload after an idle TTL
+make llm-status
+```
+
 **LM Studio:**
 1. Open LM Studio
-2. Download a model if you haven't (e.g., `Qwen2.5-7B-Instruct`)
+2. Download a model if you haven't (e.g., `Qwen3-8B`)
 3. Go to **Developer → Start Server**
 
 **Ollama:**

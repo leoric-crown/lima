@@ -1,11 +1,19 @@
 # LIMA extraction distillation — corpus & pipeline
 
 Distills LIMA's structured-extraction task (voice memo transcript → 6-field
-JSON note) from the production teacher model (`qwen3-coder-30b`) into a small
-student, with an eval harness measuring retained content quality. The task
-definition — system message, user template, JSON Schema — is imported verbatim
-from the live n8n workflow via `extraction_task.py`, the single source of
-truth for every pipeline stage.
+JSON note) into a 4B student, with an eval harness measuring retained content
+quality. The project started with the local production model
+(`qwen3-coder-30b`) as teacher and ended with Claude Opus labels: the resulting
+`lima-extractor-4b-opus` out-grounds the 30B it replaced (0.67 vs 0.78
+hallucinated items/memo) in a quarter of the VRAM, and has been LIMA's
+production extraction model since 2026-11-04. The task definition — system
+message, user template, JSON Schema — is imported verbatim from the live n8n
+workflow via `extraction_task.py`, the single source of truth for every
+pipeline stage.
+
+Status: M0–M3 and the frontier-teacher experiment are complete. The model
+weights are not published; the pipeline below rebuilds them in about 15 minutes
+on one RTX 4090 (plus the one-off ~$6 of Claude Batch API labeling).
 
 ## Pipeline map
 
@@ -284,9 +292,10 @@ flowchart LR
 
 Possible next steps (not committed to): recover the real-slice recall dip
 (0.93) with a second epoch pass over real-only data or a mixed-precision
-target; attack the remaining grounding gap to the teacher (1.18 vs 0.78);
-swap the production n8n workflow's `LLM_MODEL` to `lima-extractor-4b` after
-a burn-in period.
+target; attack the remaining grounding gap to the teacher (1.18 vs 0.78).
+The production swap happened with the Opus-taught student instead (see the
+frontier-teacher experiment below): both n8n workflows have pointed at
+`lima-extractor-4b-opus` since 2026-11-04.
 
 ## Known limitations (read before citing numbers)
 

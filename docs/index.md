@@ -10,7 +10,7 @@ New to LIMA? Follow these guides in order:
 Set up LIMA and process your first voice memo. Takes about 15 minutes.
 
 ### 2. [Customizing Your AI](customizing-your-ai.md)
-Choose and configure your local LLM (LM Studio or Ollama), adjust context windows, and tweak prompts.
+Choose and configure your local LLM (llama-swap, LM Studio, or Ollama), adjust context windows, and tweak prompts.
 
 ---
 
@@ -47,6 +47,9 @@ Common issues and how to fix them.
 
 ### [MCP Setup](MCP_SETUP.md)
 Connect Claude Code or other AI assistants to LIMA for workflow development.
+
+### [Fine-tuning the Extraction Model](../finetune/README.md)
+How the 4B `lima-extractor` student was distilled from a frontier teacher: corpus recipe, QLoRA run, blind evaluation, and every measured number.
 
 ---
 

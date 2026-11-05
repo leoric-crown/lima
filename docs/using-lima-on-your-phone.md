@@ -264,7 +264,7 @@ tailscale ping <your-phone-hostname>
 ### Expected `serve status` Output
 
 ```
-https://<your-machine>.tail63f25b.ts.net (tailnet only)
+https://<your-machine>.tail1234.ts.net (tailnet only)
 |-- / proxy http://localhost:8888
 ```
 
@@ -320,10 +320,10 @@ sudo bash -c 'echo "nameserver 100.100.100.100" > /etc/resolver/ts.net'
 tailscale status
 
 # Test DNS resolution
-dig +short <your-lima-server>.tail63f25b.ts.net
+dig +short <your-lima-server>.tail1234.ts.net
 
 # Test HTTPS access
-curl https://<your-lima-server>.tail63f25b.ts.net/lima/recorder/
+curl https://<your-lima-server>.tail1234.ts.net/lima/recorder/
 ```
 
 **Why this works:** The CLI daemon creates a userspace tunnel directly, bypassing VPN entitlements that MDM may block.
