@@ -9,6 +9,8 @@ LIMA (Local Intelligent Memo Assistant) is a local-first, privacy-focused voice 
 ## Common Commands
 
 ```bash
+make help               # All targets, grouped, one line each (also the default goal)
+
 # Production stack (postgres + n8n + whisper)
 make up                 # Start production services
 make down               # Stop all services
@@ -24,6 +26,7 @@ make whisper-native-stop # Stop native whisper
 
 # Local LLM (llama-swap; systemd user unit if installed, else prints the command)
 make llm-start          # Start llama-swap (models load on first request, TTL unload)
+make llm-status         # Unit state, endpoint, loaded models, VRAM
 make llm-unload         # Release VRAM now (before gaming)
 make llm-stop           # Stop llama-swap
 

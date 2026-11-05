@@ -2,7 +2,9 @@
 """LIMA stack status: containers, access URLs, speech-to-text and LLM backends.
 
 Run via `make status` (the Makefile exports .env) or directly:
-    uv run python scripts/status.py
+    uv run python scripts/status.py [section ...]
+
+Sections: containers, urls, stt, llm (default: all). `make llm-status` runs `llm`.
 
 Stdlib only. Every probe has a short timeout and degrades to a one-line
 "not reachable" so the report always completes.
@@ -175,6 +177,9 @@ def llm() -> None:
     wanted = env("LLM_MODEL", "")
     base = f"http://localhost:{port}"
 
+    unit = llm_unit_state()
+    if unit:
+        row("unit", f"llama-swap.service  {unit}")
     code, models = get_json(f"{base}/v1/models")
     if code != 200:
         row("endpoint", f"{base}  not reachable (HTTP {code or 'connection refused'})")
@@ -237,6 +242,21 @@ def tailnet_urls_for(ts: str, local_port: str) -> list[str]:
     return found
 
 
+def llm_unit_state() -> str:
+    """`systemctl --user is-active llama-swap.service`, or "" when no such unit."""
+    if not shutil.which("systemctl"):
+        return ""
+    try:
+        units = subprocess.run(["systemctl", "--user", "list-unit-files", "llama-swap.service"],
+                               capture_output=True, text=True, timeout=5).stdout
+        if "llama-swap.service" not in units:
+            return ""
+        return subprocess.run(["systemctl", "--user", "is-active", "llama-swap.service"],
+                              capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def llm_start_hint(port: str) -> str:
     """Best-effort start instructions keyed on the conventional port."""
     if port == "9292":
@@ -257,12 +277,24 @@ def llm_start_hint(port: str) -> str:
     return "start your OpenAI-compatible server on this port (docs/customizing-your-ai.md)"
 
 
+SECTIONS = ("containers", "urls", "stt", "llm")
+
+
 def main() -> int:
     load_dotenv()
-    running = containers()
-    urls(running)
-    speech_to_text(running)
-    llm()
+    wanted = sys.argv[1:] or list(SECTIONS)
+    unknown = [w for w in wanted if w not in SECTIONS]
+    if unknown:
+        print(f"unknown section(s): {', '.join(unknown)}  (choose from: {', '.join(SECTIONS)})",
+              file=sys.stderr)
+        return 2
+    running = containers() if any(w in wanted for w in ("containers", "urls", "stt")) else set()
+    if "urls" in wanted:
+        urls(running)
+    if "stt" in wanted:
+        speech_to_text(running)
+    if "llm" in wanted:
+        llm()
     print()
     return 0
 

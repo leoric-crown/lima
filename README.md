@@ -86,6 +86,7 @@ The workflow:
 ## Common Commands
 
 ```bash
+make help            # List all commands
 make setup           # Interactive first-time setup
 make up              # Start services
 make down            # Stop services
@@ -100,6 +101,11 @@ make whisper-native        # Start Whisper (CUDA/MLX Native) server in backgroun
 make whisper-native-stop   # Stop Whisper (CUDA/MLX Native) server
 make whisper-native-logs   # Stream Whisper (CUDA/MLX Native) server logs
 make whisper-native-status # Check Whisper (CUDA/MLX Native) server status
+
+make llm-start             # Start local LLM (llama-swap); models load on first request
+make llm-status            # Unit state, endpoint, loaded models, VRAM
+make llm-unload            # Free GPU VRAM now (e.g. before gaming)
+make llm-stop              # Stop llama-swap
 
 lms log stream --source server # View LM Studio Server logs
 ```

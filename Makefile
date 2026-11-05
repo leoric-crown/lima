@@ -1,30 +1,121 @@
 # LIMA - Local Intelligent Memo Assistant
+#
+# `make` / `make help` lists the targets below. A `## text` comment on a target
+# line is its help text; a `##@ Name` line starts a section.
 
 # Load .env file if it exists
 -include .env
 export
 
-.PHONY: up down dev-up dev-down update status hooks pre-commit seed setup \
-        whisper-native whisper-native-stop whisper-native-logs whisper-native-status \
-        llm-start llm-stop llm-unload tailscale-serve-status
+.DEFAULT_GOAL := help
 
-up:
-	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
+.PHONY: help dirs up down dev-up dev-down update status hooks pre-commit seed setup \
+        whisper-native whisper-native-stop whisper-native-logs whisper-native-status \
+        llm-start llm-stop llm-unload llm-status tailscale-serve-status
+
+help:
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^##@ / {printf "\n\033[1m%s\033[0m\n", substr($$0, 5)} \
+		/^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}' \
+		$(firstword $(MAKEFILE_LIST))
+	@echo
+	@echo "Config: .env (template: .env.example)   Logs: docker compose logs -f [service]"
+	@echo "Docs:   docs/index.md   First run: docs/getting-started.md   Stuck: docs/troubleshooting.md"
+
+##@ Stack
+up: dirs ## Start production stack (postgres, n8n, whisper, caddy)
 	docker compose up -d
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
-down:
+down: ## Stop all services (prod + dev)
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
-dev-up:
-	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
+update: dirs ## Rebuild n8n image, pull prod images, restart
+	docker compose build --pull n8n
+	docker compose pull --ignore-buildable
+	docker compose up -d
+	@$(MAKE) --no-print-directory tailscale-serve-status
+
+status: ## Containers, access URLs, STT and LLM backend health
+	@uv run python scripts/status.py
+
+##@ First-time setup
+setup: ## Interactive wizard (build, configure, seed)
+	@uv run python scripts/setup.py
+
+seed: ## Import workflows & credentials (needs N8N_API_KEY; safe to re-run)
+	@uv run python scripts/seed.py
+
+##@ Speech-to-text: native GPU whisper (optional, faster than the Docker whisper)
+# Runs on NATIVE_WHISPER_PORT (default 9001; Docker whisper uses 9000). Overrides go on
+# the command line (make whisper-native WHISPER_MODEL=large-v3), not as env prefixes.
+whisper-native: ## Start native whisper in the background
+	@uv run python scripts/whisper-native.py start
+
+whisper-native-stop: ## Stop native whisper
+	@uv run python scripts/whisper-native.py stop
+
+whisper-native-status: ## Is native whisper running, and on which port
+	@uv run python scripts/whisper-native.py status
+
+whisper-native-logs: ## Tail native whisper logs
+	@uv run python scripts/whisper-native.py logs
+
+##@ Local LLM: llama-swap (see docs/customizing-your-ai.md)
+# Uses the systemd user unit if one is installed, otherwise prints the foreground
+# command. Models load on first request and unload after their TTL.
+LLM_PORT := $(or $(LOCAL_LLM_PORT),9292)
+llm-start: ## Start llama-swap on LOCAL_LLM_PORT (default 9292); models load on first request
+	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
+		systemctl --user start llama-swap.service; sleep 2; \
+		if systemctl --user is-active --quiet llama-swap.service; then \
+			echo "llama-swap started on :$(LLM_PORT) (models load on first request)"; \
+		else \
+			echo "llama-swap.service failed to start:"; \
+			journalctl --user -u llama-swap.service -n 5 --no-pager -o cat | sed 's/^/  /'; \
+			systemctl --user stop llama-swap.service; exit 1; \
+		fi; \
+	else \
+		echo "No llama-swap.service user unit. Run in a terminal:"; \
+		echo "  llama-swap -config ~/.config/llama-swap/config.yaml -listen :$(LLM_PORT) -watch-config"; \
+	fi
+
+llm-status: ## Unit state, endpoint, loaded models, VRAM
+	@uv run python scripts/status.py llm
+
+llm-stop: ## Stop llama-swap
+	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
+		systemctl --user stop llama-swap.service && echo "llama-swap stopped"; \
+	else \
+		echo "No llama-swap.service user unit; stop the foreground llama-swap process instead."; \
+	fi
+
+llm-unload: ## Unload all models now (free VRAM, e.g. before gaming)
+	@curl -sf -X POST http://localhost:$(LLM_PORT)/api/models/unload >/dev/null \
+		&& echo "Unloaded all models on :$(LLM_PORT) (VRAM released)" \
+		|| echo "Nothing to unload (no llama-swap on :$(LLM_PORT))"
+
+##@ Development
+dev-up: dirs ## Start prod stack + n8n-mcp, postgres-mcp, pgAdmin
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
-dev-down:
+dev-down: ## Stop dev stack (same as down)
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 	@$(MAKE) --no-print-directory tailscale-serve-status
+
+hooks: ## Install pre-commit git hooks
+	pre-commit install || uvx pre-commit install
+
+pre-commit: ## Run pre-commit checks on all files
+	pre-commit run --all-files || uvx pre-commit run --all-files
+
+# --- helpers (not listed in help) ---------------------------------------------
+
+# Vault dirs the workflows write to; bind-mounted into n8n so they must exist first.
+dirs:
+	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
 
 # Reminder of what Tailscale Serve is publishing. Serve config lives in tailscaled,
 # so it persists across up/down (a mapping whose backend is down answers 502).
@@ -37,65 +128,3 @@ tailscale-serve-status:
 			printf '%s\n' "$$s" | grep -v '^[[:space:]]*$$' | sed 's/^/  /'; \
 		fi; \
 	fi
-
-update:
-	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
-	docker compose build --pull n8n
-	docker compose pull whisper
-	docker compose up -d
-
-status:
-	@uv run python scripts/status.py
-
-hooks:
-	pre-commit install || uvx pre-commit install
-
-pre-commit:
-	pre-commit run --all-files || uvx pre-commit run --all-files
-
-# seed: Import workflows & credentials (requires N8N_API_KEY)
-seed:
-	@uv run python scripts/seed.py
-
-# setup: Interactive first-time setup (build, start, configure, seed)
-setup:
-	@uv run python scripts/setup.py
-
-# Native GPU whisper server (optional, faster than Docker whisper)
-# Runs on port 9001 by default (Docker whisper uses 9000)
-whisper-native:
-	@uv run python scripts/whisper-native.py start
-
-whisper-native-stop:
-	@uv run python scripts/whisper-native.py stop
-
-whisper-native-status:
-	@uv run python scripts/whisper-native.py status
-
-whisper-native-logs:
-	@uv run python scripts/whisper-native.py logs
-
-# Local LLM backend (llama-swap, recommended — see docs/customizing-your-ai.md).
-# Uses the systemd user unit if one is installed, otherwise prints the foreground
-# command. Models load on first request and unload after their TTL; llm-unload
-# frees VRAM immediately (e.g. before gaming).
-LLM_PORT := $(or $(LOCAL_LLM_PORT),9292)
-llm-start:
-	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
-		systemctl --user start llama-swap.service && echo "llama-swap started on :$(LLM_PORT) (models load on first request)"; \
-	else \
-		echo "No llama-swap.service user unit. Run in a terminal:"; \
-		echo "  llama-swap -config ~/.config/llama-swap/config.yaml -listen :$(LLM_PORT) -watch-config"; \
-	fi
-
-llm-stop:
-	@if systemctl --user list-unit-files 2>/dev/null | grep -q '^llama-swap.service'; then \
-		systemctl --user stop llama-swap.service && echo "llama-swap stopped"; \
-	else \
-		echo "No llama-swap.service user unit; stop the foreground llama-swap process instead."; \
-	fi
-
-llm-unload:
-	@curl -sf -X POST http://localhost:$(LLM_PORT)/api/models/unload >/dev/null \
-		&& echo "Unloaded all models on :$(LLM_PORT) (VRAM released)" \
-		|| echo "Nothing to unload (no llama-swap on :$(LLM_PORT))"
