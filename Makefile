@@ -105,11 +105,13 @@ dev-down: ## Stop dev stack (same as down)
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
+# Use an installed pre-commit if present, otherwise run it through uvx.
+PRE_COMMIT := $(if $(shell command -v pre-commit 2>/dev/null),pre-commit,uvx pre-commit)
 hooks: ## Install pre-commit git hooks
-	pre-commit install || uvx pre-commit install
+	$(PRE_COMMIT) install
 
 pre-commit: ## Run pre-commit checks on all files
-	pre-commit run --all-files || uvx pre-commit run --all-files
+	$(PRE_COMMIT) run --all-files
 
 # --- helpers (not listed in help) ---------------------------------------------
 
