@@ -132,19 +132,20 @@ def urls(running: set[str]) -> None:
     if "pgadmin" in running:
         row("pgAdmin", f"http://localhost:{env('PGADMIN_PORT', '5050')}/")
 
+    ts = tailscale_serve_status()
+
     llm_port = env("LOCAL_LLM_PORT", "9292")
     llm_up = head_ok(f"http://localhost:{llm_port}/v1/models")
     row("LLM backend", f"http://localhost:{llm_port}/  " + ("(dashboard + OpenAI API at /v1)" if llm_up else "(not running — see LLM backend below)"))
+    for public in tailnet_urls_for(ts, llm_port):
+        row("", f"{public}/  (tailnet)")
 
     if shutil.which("tailscale"):
-        try:
-            ts = subprocess.run(["tailscale", "serve", "status"], capture_output=True,
-                                text=True, timeout=5).stdout.strip()
-        except Exception:  # noqa: BLE001
-            ts = ""
         if ts and "No serve config" not in ts:
-            first = ts.splitlines()[0]
-            row("tailscale serve", first)
+            lines = [l for l in ts.splitlines() if l.strip()]
+            row("tailscale serve", lines[0] + "  (persists across up/down)")
+            for extra in lines[1:]:
+                row("", extra.strip())
         else:
             row("tailscale serve", "not configured (docs/using-lima-on-your-phone.md)")
 
@@ -210,6 +211,30 @@ def llm() -> None:
             row("gpu", f"{int(used) / 1024:.1f} / {int(total) / 1024:.1f} GiB VRAM, {util}% util")
         except Exception:  # noqa: BLE001
             pass
+
+
+def tailscale_serve_status() -> str:
+    """`tailscale serve status` output, or "" when tailscale is absent/unconfigured."""
+    if not shutil.which("tailscale"):
+        return ""
+    try:
+        return subprocess.run(["tailscale", "serve", "status"], capture_output=True,
+                              text=True, timeout=5).stdout.strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def tailnet_urls_for(ts: str, local_port: str) -> list[str]:
+    """Public https://host[:port] entries whose proxy target is localhost:<local_port>."""
+    found, current = [], None
+    for line in ts.splitlines():
+        s = line.strip()
+        if s.startswith("https://"):
+            current = s.split()[0]
+        elif current and f"localhost:{local_port}" in s and "proxy" in s:
+            found.append(current)
+            current = None
+    return found
 
 
 def llm_start_hint(port: str) -> str:

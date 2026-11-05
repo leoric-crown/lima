@@ -6,21 +6,37 @@ export
 
 .PHONY: up down dev-up dev-down update status hooks pre-commit seed setup \
         whisper-native whisper-native-stop whisper-native-logs whisper-native-status \
-        llm-start llm-stop llm-unload
+        llm-start llm-stop llm-unload tailscale-serve-status
 
 up:
 	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
 	docker compose up -d
+	@$(MAKE) --no-print-directory tailscale-serve-status
 
 down:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	@$(MAKE) --no-print-directory tailscale-serve-status
 
 dev-up:
 	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+	@$(MAKE) --no-print-directory tailscale-serve-status
 
 dev-down:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	@$(MAKE) --no-print-directory tailscale-serve-status
+
+# Reminder of what Tailscale Serve is publishing. Serve config lives in tailscaled,
+# so it persists across up/down (a mapping whose backend is down answers 502).
+# Silent when tailscale is not installed or has no serve config.
+tailscale-serve-status:
+	@if command -v tailscale >/dev/null 2>&1; then \
+		s=$$(tailscale serve status 2>/dev/null); \
+		if [ -n "$$s" ] && ! printf '%s' "$$s" | grep -q "No serve config"; then \
+			echo; echo "Tailscale Serve (persists across up/down):"; \
+			printf '%s\n' "$$s" | grep -v '^[[:space:]]*$$' | sed 's/^/  /'; \
+		fi; \
+	fi
 
 update:
 	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
