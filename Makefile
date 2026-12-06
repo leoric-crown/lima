@@ -35,18 +35,21 @@ help:
 	@echo "Docs:   docs/index.md   First run: docs/getting-started.md   Stuck: docs/troubleshooting.md"
 
 ##@ Stack
-up: dirs ## Start production stack (postgres, n8n, whisper, caddy)
+up: dirs ## Start production stack (postgres, n8n, whisper, caddy); serve "/" on the tailnet
 	$(SUDO) docker compose up -d
+	@$(TAILNET_SERVE) on
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
-down: ## Stop all services (prod + dev)
+down: ## Stop all services (prod + dev); remove LIMA's "/" tailnet route
 	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	@$(TAILNET_SERVE) off
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 update: dirs ## Rebuild n8n image, pull prod images, restart
 	$(SUDO) docker compose build --pull n8n
 	$(SUDO) docker compose pull --ignore-buildable
 	$(SUDO) docker compose up -d
+	@$(TAILNET_SERVE) on
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 status: ## Containers, access URLs, STT and LLM backend health
@@ -115,10 +118,12 @@ llm-unload: ## Unload all models now (free VRAM, e.g. before gaming)
 ##@ Development
 dev-up: dirs ## Start prod stack + n8n-mcp, postgres-mcp, pgAdmin
 	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+	@$(TAILNET_SERVE) on
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 dev-down: ## Stop dev stack (same as down)
 	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	@$(TAILNET_SERVE) off
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 # Use an installed pre-commit if present, otherwise run it through uvx.
@@ -135,14 +140,20 @@ pre-commit: ## Run pre-commit checks on all files
 dirs:
 	@uv run python -c "from pathlib import Path; [Path(p).mkdir(parents=True, exist_ok=True) for p in ['data/voice-memos/webhook', 'data/audio-archive', 'data/notes']]"
 
-# Reminder of what Tailscale Serve is publishing. Serve config lives in tailscaled,
-# so it persists across up/down (a mapping whose backend is down answers 502).
+# up/dev-up/update publish LIMA's Caddy at "/" on this machine's tailnet name and
+# down/dev-down remove that one route, when N8N_HOST is that name; other routes
+# and a "/" pointing elsewhere are never touched. LIMA_TAILSCALE_SERVE=off in
+# .env disables it. See scripts/tailnet-serve.py.
+TAILNET_SERVE := uv run --quiet python scripts/tailnet-serve.py
+
+# Reminder of what Tailscale Serve is publishing. Serve config lives in tailscaled:
+# routes other than LIMA's "/" persist across up/down (and across reboots).
 # Silent when tailscale is not installed or has no serve config.
 tailscale-serve-status:
 	@if command -v tailscale >/dev/null 2>&1; then \
 		s=$$(tailscale serve status 2>/dev/null); \
 		if [ -n "$$s" ] && ! printf '%s' "$$s" | grep -q "No serve config"; then \
-			echo; echo "Tailscale Serve (persists across up/down):"; \
+			echo; echo "Tailscale Serve (now):"; \
 			printf '%s\n' "$$s" | grep -v '^[[:space:]]*$$' | sed 's/^/  /'; \
 		fi; \
 	fi

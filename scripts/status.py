@@ -228,7 +228,7 @@ def urls(running: set[str]) -> None:
     if shutil.which("tailscale"):
         if ts and "No serve config" not in ts:
             lines = [l for l in ts.splitlines() if l.strip()]
-            row("tailscale serve", with_note(lines[0], "(persists across up/down)"))
+            row("tailscale serve", with_note(lines[0], '(LIMA\'s "/" follows make up/down; other routes persist)'))
             for extra in lines[1:]:
                 row("", dim(extra.strip()))
         else:

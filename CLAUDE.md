@@ -133,6 +133,7 @@ Optional:
 - `N8N_PORT`: External port for n8n (default: 5678)
 - `N8N_PATH`: Base path the n8n editor is published under via the LIMA Caddy (default `/`; e.g. `/n8n/`). n8n keeps serving at its root, Caddy strips the prefix. `WEBHOOK_URL` must end with the same path; the recorder's `/webhook/*` keeps working at the root
 - `LOCAL_LLM_PORT`: Port for local LLM (llama-swap: 9292 recommended; Ollama: 11434; LM Studio: 1234)
+- `LIMA_TAILSCALE_SERVE`: `auto` (default) or `off`. With `auto`, when `N8N_HOST` is this machine's tailnet name, `make up`/`dev-up`/`update` publish the LIMA Caddy at `/` with `tailscale serve` and `make down`/`dev-down` remove that one route (`scripts/tailnet-serve.py`). Other routes on the name and a `/` pointing elsewhere are never touched, and it never runs `tailscale serve reset`. n8n's editor chat panel and webhooks need `/` served, since they go through `WEBHOOK_URL`
 - `LOCAL_LLM_API_KEY`: Key for an LLM server that requires one (llama-swap `apiKeys`). Seeded into the "Local model" credential (replacing the `lm-studio` placeholder) and sent by `make status`/`llm-status`/`llm-unload`; without it those report "running, needs an API key". An already-seeded credential keeps its old key until changed in n8n
 - `LLM_MODEL`: LLM model name for workflows (must support tool calling; `qwen3-coder-30b`-class recommended, avoid thinking models and `gpt-oss-20b` for tool loops — see `docs/benchmarks.md`)
 - `WHISPER_MODEL`: Default `Systran/faster-whisper-base`, options include tiny/small/medium/large-v3

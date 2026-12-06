@@ -64,6 +64,11 @@ Browsers require HTTPS for microphone access (except localhost). Use Tailscale t
 tailscale serve --bg --https 443 http://localhost:8888
 ```
 
+If `N8N_HOST` in `.env` is this machine's tailnet name (`<machine>.<tailnet>.ts.net`),
+`make up` runs this for you and `make down` removes the route again (only `/`;
+routes other services publish on the same name are left alone). Set
+`LIMA_TAILSCALE_SERVE=off` in `.env` to manage it yourself.
+
 The Voice Recorder is now accessible at:
 ```
 https://<your-machine-name>.<tailnet-name>.ts.net/lima/recorder/
