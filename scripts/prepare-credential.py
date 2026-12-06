@@ -5,6 +5,7 @@ Prepare credential JSON for import, replacing host.docker.internal on Linux.
 Outputs credential JSON to stdout (pipe to docker exec for import).
 """
 
+import json
 import os
 import platform
 import socket
@@ -41,6 +42,13 @@ def main():
     if local_llm_port and "host.docker.internal:1234" in content:
         content = content.replace("host.docker.internal:1234", f"host.docker.internal:{local_llm_port}")
         print(f"Replaced port 1234 → {local_llm_port}", file=sys.stderr)
+
+    # A server that requires a key (llama-swap with apiKeys) gets it instead of
+    # the template's placeholder. json.dumps keeps the value valid JSON.
+    llm_key = os.environ.get("LOCAL_LLM_API_KEY")
+    if llm_key and '"apiKey": "lm-studio"' in content:
+        content = content.replace('"apiKey": "lm-studio"', f'"apiKey": {json.dumps(llm_key)}')
+        print("Using LOCAL_LLM_API_KEY for the credential's API key", file=sys.stderr)
 
     # On Linux, replace host.docker.internal with actual host IP
     if platform.system() == "Linux" and "host.docker.internal" in content:

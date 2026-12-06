@@ -139,7 +139,9 @@ Requires=tailscaled.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/tailscale serve --bg --https 443 http://localhost:8888
-ExecStop=/usr/bin/tailscale serve --https=443 off
+# Remove only LIMA's "/" route. `--https=443 off` would drop every route on this
+# machine's name, other services' included, each time the unit stops (shutdown too).
+ExecStop=/usr/bin/tailscale serve --https=443 --set-path / off
 User=root
 # Retry if tailscale not ready yet
 Restart=on-failure
@@ -203,11 +205,13 @@ If you prefer not to use systemd, just re-run the command after reboots:
 # Start serve
 tailscale serve --bg --https 443 http://localhost:8888
 
-# Stop serve
-tailscale serve reset                    # Remove all serve configs
-# or
-tailscale serve --https=443 off          # Stop specific port
+# Stop serve (removes only LIMA's "/" route)
+tailscale serve --https=443 --set-path / off
 ```
+
+Don't use `tailscale serve reset` or `tailscale serve --https=443 off` to stop LIMA: they
+remove every route on this machine's HTTPS name, including ones other services publish
+alongside it.
 
 ---
 
@@ -277,7 +281,7 @@ https://<your-machine>.tail1234.ts.net (tailnet only)
 
 **"Certificate error" (not just CT warning):**
 - Run `tailscale serve status` to verify configuration
-- Try `tailscale serve reset` and reconfigure
+- Re-apply just LIMA's route: `tailscale serve --https=443 --set-path / off`, then the start command again (not `tailscale serve reset`, which removes every route on this name)
 
 **Serve not persisting after reboot:**
 - Check systemd service: `systemctl status tailscale-serve-lima`

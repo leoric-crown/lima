@@ -23,6 +23,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 2.0
 
+# The docker socket is root-only unless the caller is in the docker group
+# (Omarchy default: no group); sudo is needed to talk to it. Mirrors the
+# Makefile's SUDO detection, but never prompts (-n): `make status` asks for the
+# password up front, and run directly the script says sudo is needed instead
+# of stalling mid-report on a prompt.
+DOCKER_SUDO = [] if os.access("/var/run/docker.sock", os.W_OK) else ["sudo", "-n"]
+
 
 # --------------------------------------------------------------------------- env
 def load_dotenv() -> None:
@@ -45,10 +52,17 @@ def env(key: str, default: str = "") -> str:
 
 
 # ------------------------------------------------------------------------ http
-def get_json(url: str, timeout: float = TIMEOUT):
+def llm_headers() -> dict[str, str]:
+    """Bearer header for the local LLM server, when LOCAL_LLM_API_KEY is set."""
+    key = os.environ.get("LOCAL_LLM_API_KEY", "")
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def get_json(url: str, timeout: float = TIMEOUT, headers: dict[str, str] | None = None):
     """GET url, return (status_code, parsed_json_or_None). Never raises."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        req = urllib.request.Request(url, headers=headers or {})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")
             try:
                 return resp.status, json.loads(body)
@@ -118,15 +132,25 @@ def color_container_status(line: str) -> str:
 def containers() -> set[str]:
     """Print the compose table; return the set of running service names."""
     header("Containers")
-    cmd = [
+    cmd = DOCKER_SUDO + [
         "docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.dev.yml",
         "ps", "--format", "table {{.Service}}\t{{.Status}}\t{{.Ports}}",
     ]
     try:
-        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=20).stdout
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=20)
     except Exception as exc:  # noqa: BLE001
         print(f"  docker compose ps failed: {exc}")
         return set()
+    # A failed call prints nothing on stdout; say why rather than reporting
+    # "no containers running" for a stack that may well be up.
+    if proc.returncode != 0:
+        if DOCKER_SUDO and "password is required" in proc.stderr:
+            print("  " + warn("docker needs sudo: run `sudo -v`, then this again (or use `make status`)"))
+        else:
+            last = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
+            print("  " + warn(f"docker compose ps failed: {last}"))
+        return set()
+    out = proc.stdout
     # Compact the ports column: drop IPv6 duplicates and container-side ports.
     out = re.sub(r"\[::\][^,]*,?", "", out)
     out = re.sub(r"(\d+\.\d+\.\d+\.\d+):(\d+)->\d+/tcp", r"\1:\2", out)
@@ -177,8 +201,13 @@ def urls(running: set[str]) -> None:
     ts = tailscale_serve_status()
 
     llm_port = env("LOCAL_LLM_PORT", "9292")
-    llm_up = head_ok(f"http://localhost:{llm_port}/v1/models")
-    llm_note = dim("(dashboard + OpenAI API at /v1)") if llm_up else warn("(not running — see LLM backend below)")
+    llm_code, _ = get_json(f"http://localhost:{llm_port}/v1/models", headers=llm_headers())
+    if 200 <= llm_code < 400:
+        llm_note = dim("(dashboard + OpenAI API at /v1)")
+    elif llm_code in (401, 403):
+        llm_note = warn("(running, needs an API key — see LLM backend below)")
+    else:
+        llm_note = warn("(not running — see LLM backend below)")
     row("LLM backend", f"http://localhost:{llm_port}/  {llm_note}")
     for public in tailnet_urls_for(ts, llm_port):
         row("", with_note(f"{public}/", "(tailnet)"))
@@ -222,7 +251,14 @@ def llm() -> None:
     if unit:
         tint = ok if unit == "active" else warn if unit == "inactive" else bad
         row("unit", f"llama-swap.service  {tint(unit)}")
-    code, models = get_json(f"{base}/v1/models")
+    auth = llm_headers()
+    code, models = get_json(f"{base}/v1/models", headers=auth)
+    if code in (401, 403):
+        why = "LOCAL_LLM_API_KEY was rejected" if auth else "set LOCAL_LLM_API_KEY in .env"
+        row("endpoint", f"{base}  " + warn("running, needs an API key") + dim(f" (HTTP {code}: {why})"))
+        if wanted:
+            row("LLM_MODEL", wanted)
+        return
     if code != 200:
         row("endpoint", f"{base}  " + warn("not reachable") + dim(f" (HTTP {code or 'connection refused'})"))
         if wanted:
@@ -236,7 +272,7 @@ def llm() -> None:
         row("LLM_MODEL", f"{wanted}  {mark}")
 
     # llama-swap exposes /running; LM Studio / Ollama return 404 here.
-    code, running = get_json(f"{base}/running")
+    code, running = get_json(f"{base}/running", headers=auth)
     if code == 200 and isinstance(running, dict):
         loaded = running.get("running") or []
         if loaded:

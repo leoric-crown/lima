@@ -203,10 +203,15 @@ journalctl -u tailscaled -f
 # Check serve configuration
 tailscale serve status
 
-# Reset and reconfigure
-tailscale serve reset
+# Re-apply LIMA's route: remove just "/", then add it back
+tailscale serve --https=443 --set-path / off
 tailscale serve --bg --https 443 http://localhost:8888
 ```
+
+Avoid `tailscale serve reset` and `tailscale serve --https=443 off` here: both remove
+**every** route on this machine's HTTPS name, including routes other services publish
+next to LIMA's (for example a model server under `/v1`). Remove LIMA's route by its
+path instead, as above.
 
 ### Can't Access from Phone
 

@@ -9,6 +9,18 @@ export
 
 .DEFAULT_GOAL := help
 
+# Docker talks to /var/run/docker.sock, root-only unless the caller is in the
+# docker group (Omarchy default: no group). Auto-detect sudo; override with
+# `make up SUDO=` (force off) or `make up SUDO=sudo`.
+# sudo resets the environment, which costs nothing here: compose reads .env
+# itself from this directory, and every variable it interpolates comes from
+# .env or a compose default, none from this Makefile. What doesn't survive is a
+# make command-line override of a compose variable (`make up N8N_PORT=1234`):
+# put those in .env. (Env-prefix overrides never worked: see CLAUDE.md.)
+ifeq ($(origin SUDO),undefined)
+SUDO := $(shell [ -w /var/run/docker.sock ] 2>/dev/null || echo sudo)
+endif
+
 .PHONY: help dirs up down dev-up dev-down update status hooks pre-commit seed setup \
         whisper-native whisper-native-stop whisper-native-logs whisper-native-status \
         llm-start llm-stop llm-unload llm-status tailscale-serve-status
@@ -19,25 +31,26 @@ help:
 		/^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}' \
 		$(firstword $(MAKEFILE_LIST))
 	@echo
-	@echo "Config: .env (template: .env.example)   Logs: docker compose logs -f [service]"
+	@echo "Config: .env (template: .env.example)   Logs: $(SUDO) docker compose logs -f [service]"
 	@echo "Docs:   docs/index.md   First run: docs/getting-started.md   Stuck: docs/troubleshooting.md"
 
 ##@ Stack
 up: dirs ## Start production stack (postgres, n8n, whisper, caddy)
-	docker compose up -d
+	$(SUDO) docker compose up -d
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 down: ## Stop all services (prod + dev)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 update: dirs ## Rebuild n8n image, pull prod images, restart
-	docker compose build --pull n8n
-	docker compose pull --ignore-buildable
-	docker compose up -d
+	$(SUDO) docker compose build --pull n8n
+	$(SUDO) docker compose pull --ignore-buildable
+	$(SUDO) docker compose up -d
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 status: ## Containers, access URLs, STT and LLM backend health
+	@$(if $(SUDO),sudo -v,true)
 	@uv run python scripts/status.py
 
 ##@ First-time setup
@@ -91,18 +104,21 @@ llm-stop: ## Stop llama-swap
 		echo "No llama-swap.service user unit; stop the foreground llama-swap process instead."; \
 	fi
 
+# LOCAL_LLM_API_KEY (from .env) goes to curl on stdin (-K -), so the key never
+# shows up in the process list the way a -H argument would.
 llm-unload: ## Unload all models now (free VRAM, e.g. before gaming)
-	@curl -sf -X POST http://localhost:$(LLM_PORT)/api/models/unload >/dev/null \
+	@{ [ -z "$$LOCAL_LLM_API_KEY" ] || printf 'header = "Authorization: Bearer %s"\n' "$$LOCAL_LLM_API_KEY"; } \
+		| curl -sf -K - -X POST http://localhost:$(LLM_PORT)/api/models/unload >/dev/null \
 		&& echo "Unloaded all models on :$(LLM_PORT) (VRAM released)" \
-		|| echo "Nothing to unload (no llama-swap on :$(LLM_PORT))"
+		|| echo "Nothing unloaded: no llama-swap on :$(LLM_PORT), or it needs LOCAL_LLM_API_KEY (make llm-status)"
 
 ##@ Development
 dev-up: dirs ## Start prod stack + n8n-mcp, postgres-mcp, pgAdmin
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 dev-down: ## Stop dev stack (same as down)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	$(SUDO) docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 	@$(MAKE) --no-print-directory tailscale-serve-status
 
 # Use an installed pre-commit if present, otherwise run it through uvx.

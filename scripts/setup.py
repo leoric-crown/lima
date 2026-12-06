@@ -17,6 +17,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+# The docker socket is root-only unless the caller is in the docker group
+# (Omarchy default: no group); sudo is needed to talk to it. Mirrors the
+# Makefile's SUDO detection.
+DOCKER_SUDO = "" if os.access("/var/run/docker.sock", os.W_OK) else "sudo "
+
 
 def load_dotenv() -> dict[str, str]:
     """Load .env file into environment."""
@@ -169,8 +174,8 @@ def main():
     # Step 1: Build and pull images
     print_step(1, "Building and pulling Docker images")
     print("This may take a few minutes on first run...")
-    run("docker compose build --pull")
-    run("docker compose pull")
+    run(f"{DOCKER_SUDO}docker compose build --pull")
+    run(f"{DOCKER_SUDO}docker compose pull")
     print("✓ Images ready")
 
     # Step 2: Start services
@@ -178,7 +183,7 @@ def main():
     # Create data directories
     for d in ["data/voice-memos/webhook", "data/audio-archive", "data/notes"]:
         Path(d).mkdir(parents=True, exist_ok=True)
-    run("docker compose up -d")
+    run(f"{DOCKER_SUDO}docker compose up -d")
 
     print("Waiting for n8n to start (max 30s)", end="", flush=True)
     for _ in range(15):
@@ -193,7 +198,7 @@ def main():
         print("ERROR: n8n did not start within 30 seconds.")
         print("Last 30 lines of n8n logs:")
         print("-" * 40)
-        logs = run("docker compose logs n8n --tail 30", check=False, capture=True)
+        logs = run(f"{DOCKER_SUDO}docker compose logs n8n --tail 30", check=False, capture=True)
         print(logs.stdout or logs.stderr or "(no logs available)")
         print("-" * 40)
         sys.exit(1)

@@ -34,15 +34,17 @@ make llm-stop           # Stop llama-swap
 make setup              # Interactive wizard (build, configure, seed)
 make seed               # Import workflows & credentials only (detects duplicates)
 
-# Rebuild custom n8n image after Dockerfile changes
-docker compose build n8n
+# Rebuild custom n8n image after Dockerfile changes (or `make update`)
+sudo docker compose build n8n
 
 # View logs
-docker compose logs -f
+sudo docker compose logs -f
 
 # Database shell
-docker compose exec postgres psql -U postgres -d lima
+sudo docker compose exec postgres psql -U postgres -d lima
 ```
+
+**Docker needs sudo on hosts without the `docker` group** (Omarchy 4's default). The Makefile and `scripts/{status,setup,seed}.py` detect that from whether `/var/run/docker.sock` is writable and prefix `sudo` themselves (`make up SUDO=` forces it off). Raw `docker compose` commands, here and in `docs/`, need `sudo` typed in front on such hosts. `make status` asks for the password up front; `status.py` itself never prompts (`sudo -n`).
 
 ## Project Structure
 
@@ -131,6 +133,7 @@ Optional:
 - `N8N_PORT`: External port for n8n (default: 5678)
 - `N8N_PATH`: Base path the n8n editor is published under via the LIMA Caddy (default `/`; e.g. `/n8n/`). n8n keeps serving at its root, Caddy strips the prefix. `WEBHOOK_URL` must end with the same path; the recorder's `/webhook/*` keeps working at the root
 - `LOCAL_LLM_PORT`: Port for local LLM (llama-swap: 9292 recommended; Ollama: 11434; LM Studio: 1234)
+- `LOCAL_LLM_API_KEY`: Key for an LLM server that requires one (llama-swap `apiKeys`). Seeded into the "Local model" credential (replacing the `lm-studio` placeholder) and sent by `make status`/`llm-status`/`llm-unload`; without it those report "running, needs an API key". An already-seeded credential keeps its old key until changed in n8n
 - `LLM_MODEL`: LLM model name for workflows (must support tool calling; `qwen3-coder-30b`-class recommended, avoid thinking models and `gpt-oss-20b` for tool loops — see `docs/benchmarks.md`)
 - `WHISPER_MODEL`: Default `Systran/faster-whisper-base`, options include tiny/small/medium/large-v3
 - `COMPUTE_TYPE`: Native CUDA whisper precision — `float16` (default), `int8`, `int8_float16` (halves large-v3 VRAM)

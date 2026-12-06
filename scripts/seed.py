@@ -22,6 +22,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent
 SEED_DIR = PROJECT_ROOT / "workflows" / "seed"
 
+# The docker socket is root-only unless the caller is in the docker group
+# (Omarchy default: no group); sudo is needed to talk to it. Mirrors the
+# Makefile's SUDO detection.
+DOCKER_SUDO = [] if os.access("/var/run/docker.sock", os.W_OK) else ["sudo"]
+
 
 def load_dotenv():
     """Load .env file into environment."""
@@ -60,6 +65,13 @@ def prepare_credential(file_path: Path, host_ip: str | None, llm_port: str | Non
     if llm_port and "host.docker.internal:1234" in content:
         content = content.replace("host.docker.internal:1234", f"host.docker.internal:{llm_port}")
         print(f"  Replaced port 1234 -> {llm_port}")
+
+    # A server that requires a key (llama-swap with apiKeys) gets it instead of
+    # the template's placeholder. json.dumps keeps the value valid JSON.
+    llm_key = os.environ.get("LOCAL_LLM_API_KEY")
+    if llm_key and '"apiKey": "lm-studio"' in content:
+        content = content.replace('"apiKey": "lm-studio"', f'"apiKey": {json.dumps(llm_key)}')
+        print("  Using LOCAL_LLM_API_KEY for the credential's API key")
 
     # On Linux, replace host.docker.internal with actual host IP
     if host_ip and "host.docker.internal" in content:
@@ -116,7 +128,7 @@ def import_credential(
     # Pipe credential JSON to n8n CLI inside container
     # /dev/stdin works because the command runs inside the Linux container
     result = subprocess.run(
-        ["docker", "compose", "exec", "-T", "n8n", "n8n", "import:credentials", "--input=/dev/stdin"],
+        DOCKER_SUDO + ["docker", "compose", "exec", "-T", "n8n", "n8n", "import:credentials", "--input=/dev/stdin"],
         input=content.encode("utf-8"),
         capture_output=True,
         cwd=PROJECT_ROOT,
