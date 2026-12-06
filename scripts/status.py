@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -178,18 +179,30 @@ def urls(running: set[str]) -> None:
     proto, host = env("N8N_PROTOCOL", "http"), env("N8N_HOST", "localhost")
     public = f"{proto}://{host}"
     local = f"http://localhost:{caddy_port}"
+    remote_host = host not in ("localhost", "127.0.0.1")
 
-    if host not in ("localhost", "127.0.0.1"):
-        row("n8n editor", f"{public}{path}")
+    # Public URLs only for what tailscale serve really proxies to the LIMA Caddy;
+    # N8N_HOST/WEBHOOK_URL say where n8n *should* be reachable, not that it is.
+    served = tailnet_urls_for(caddy_port)
+    if served:
+        tail = served[0].rstrip("/")
+        row("n8n editor", f"{tail}{path}")
         row("", with_note(f"{local}{path}", "(local, via LIMA Caddy)"))
-        row("recorder", f"{public}/lima/recorder/")
+        row("recorder", f"{tail}/lima/recorder/")
         row("", with_note(f"{local}/lima/recorder/", "(local)"))
     else:
         row("n8n editor", f"{local}{path}")
         row("recorder", f"{local}/lima/recorder/")
+        if remote_host:
+            row("tailnet", warn(f"not served: {public}{path} won't answer yet"))
+            row("", dim(f"serve it: tailscale serve --bg --https 443 http://localhost:{caddy_port}"))
     row("n8n direct", with_note(f"http://localhost:{n8n_port}/", "(no base path)"))
     webhook = env("WEBHOOK_URL", f"http://localhost:{n8n_port}/")
-    row("memo webhook", f"{webhook.rstrip('/')}/webhook/memo")
+    hook = f"{webhook.rstrip('/')}/webhook/memo"
+    if remote_host and not served and urllib.parse.urlsplit(webhook).hostname == host:
+        row("memo webhook", with_note(hook, "(not served; see tailnet above)"))
+    else:
+        row("memo webhook", hook)
 
     if "n8n-mcp" in running:
         row("n8n-mcp", with_note(f"http://localhost:{env('MCP_PORT', '8042')}/mcp", "(Bearer MCP_AUTH_TOKEN)"))
@@ -209,8 +222,8 @@ def urls(running: set[str]) -> None:
     else:
         llm_note = warn("(not running — see LLM backend below)")
     row("LLM backend", f"http://localhost:{llm_port}/  {llm_note}")
-    for public in tailnet_urls_for(ts, llm_port):
-        row("", with_note(f"{public}/", "(tailnet)"))
+    for public in tailnet_urls_for(llm_port):
+        row("", with_note(public, "(tailnet)"))
 
     if shutil.which("tailscale"):
         if ts and "No serve config" not in ts:
@@ -308,17 +321,31 @@ def tailscale_serve_status() -> str:
         return ""
 
 
-def tailnet_urls_for(ts: str, local_port: str) -> list[str]:
-    """Public https://host[:port] entries whose proxy target is localhost:<local_port>."""
-    found, current = [], None
-    for line in ts.splitlines():
-        s = line.strip()
-        if s.startswith("https://"):
-            current = s.split()[0]
-        elif current and f"localhost:{local_port}" in s and "proxy" in s:
-            found.append(current)
-            current = None
-    return found
+def tailnet_urls_for(local_port: str) -> list[str]:
+    """Public URLs (https://host[:port]/path) that `tailscale serve` proxies to this
+    machine's <local_port>, from `tailscale serve status --json`: the routes that
+    exist, not what .env says. Matches localhost, 127.0.0.1 and ::1 targets."""
+    if not shutil.which("tailscale"):
+        return []
+    try:
+        out = subprocess.run(["tailscale", "serve", "status", "--json"], capture_output=True,
+                             text=True, timeout=5).stdout
+        web = (json.loads(out or "{}") or {}).get("Web") or {}
+    except Exception:  # noqa: BLE001
+        return []
+    found = []
+    for hostport, conf in web.items():
+        host, _, port = hostport.rpartition(":")
+        base = f"https://{host}" if port == "443" else f"https://{hostport}"
+        for path, handler in ((conf or {}).get("Handlers") or {}).items():
+            target = urllib.parse.urlsplit((handler or {}).get("Proxy") or "")
+            try:
+                target_port = target.port
+            except ValueError:
+                continue
+            if target.hostname in ("localhost", "127.0.0.1", "::1") and str(target_port) == str(local_port):
+                found.append(base + path)
+    return sorted(found)
 
 
 def llm_unit_state() -> str:
